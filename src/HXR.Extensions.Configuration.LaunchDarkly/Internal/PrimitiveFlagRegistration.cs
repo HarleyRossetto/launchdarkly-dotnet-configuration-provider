@@ -15,16 +15,21 @@ internal enum FlagValueKind
 
 /// <summary>A flag that maps to a single configuration key.</summary>
 internal sealed class PrimitiveFlagRegistration(
-    string flagKey, Context context, string configKey, FlagValueKind kind, LdValue defaultValue)
+    string flagKey, Context context, string configKey, FlagValueKind kind, LdValue defaultValue,
+    Func<LdValue, string?>? validate = null)
     : FlagRegistration(flagKey, context)
 {
-    public override IReadOnlyDictionary<string, string?> Evaluate(ILdClient client, ILogger logger)
+    public override IReadOnlyDictionary<string, string?> InitialValues =>
+        defaultValue.IsNull ? NoValues : Single(defaultValue);
+
+    public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, ILogger logger)
     {
         if (TryGetValue(client, logger, defaultValue, out var value))
         {
             if (Matches(value))
             {
-                return Single(value);
+                // A rejected value keeps the previous one: the default only before any value was accepted.
+                return RunValidator(validate, value, logger) ? Single(value) : null;
             }
 
             Log.WrongType(logger, FlagKey, kind.ToString(), value.Type.ToString());

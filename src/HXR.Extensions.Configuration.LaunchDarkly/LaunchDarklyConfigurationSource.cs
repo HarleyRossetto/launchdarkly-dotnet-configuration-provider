@@ -6,6 +6,7 @@ using LaunchDarkly.Sdk.Server.Interfaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace HXR.Extensions.Configuration.LaunchDarkly;
 
@@ -40,27 +41,42 @@ public sealed class LaunchDarklyConfigurationSource : IConfigurationSource
     public LaunchDarklyConfigurationSource AddBoolFlag(
         string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, bool? defaultValue = null) =>
         AddPrimitive(FlagValueKind.Bool, flagKey, contextBuilder, configKey,
-            defaultValue is { } value ? LdValue.Of(value) : LdValue.Null);
+            defaultValue is { } value ? LdValue.Of(value) : LdValue.Null, validate: null);
 
     /// <summary>Exposes a whole-number flag. Fractional or out-of-range values are rejected, not rounded.</summary>
-    /// <inheritdoc cref="AddBoolFlag"/>
+    /// <param name="flagKey">The LaunchDarkly flag key.</param>
+    /// <param name="contextBuilder">Context for this flag, combined with the default context if there is one.</param>
+    /// <param name="configKey">The configuration key to write. Defaults to <paramref name="flagKey"/>.</param>
+    /// <param name="defaultValue">Written when the flag cannot be evaluated. When null, the key is omitted instead.</param>
+    /// <param name="validate">
+    /// Checks a value before it is applied. Return null to accept it, or a reason to reject it, which is logged.
+    /// A rejected value keeps the previous one; before any value has been accepted, that is
+    /// <paramref name="defaultValue"/>, which is not itself validated.
+    /// </param>
+    /// <returns>This source.</returns>
     public LaunchDarklyConfigurationSource AddIntFlag(
-        string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, int? defaultValue = null) =>
+        string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, int? defaultValue = null,
+        Func<int, string?>? validate = null) =>
         AddPrimitive(FlagValueKind.Int, flagKey, contextBuilder, configKey,
-            defaultValue is { } value ? LdValue.Of(value) : LdValue.Null);
+            defaultValue is { } value ? LdValue.Of(value) : LdValue.Null,
+            validate is null ? null : v => validate((int)v.AsDouble));
 
     /// <summary>Exposes a numeric flag, formatted with the invariant culture and full precision.</summary>
-    /// <inheritdoc cref="AddBoolFlag"/>
+    /// <inheritdoc cref="AddIntFlag"/>
     public LaunchDarklyConfigurationSource AddDoubleFlag(
-        string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, double? defaultValue = null) =>
+        string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, double? defaultValue = null,
+        Func<double, string?>? validate = null) =>
         AddPrimitive(FlagValueKind.Double, flagKey, contextBuilder, configKey,
-            defaultValue is { } value ? LdValue.Of(value) : LdValue.Null);
+            defaultValue is { } value ? LdValue.Of(value) : LdValue.Null,
+            validate is null ? null : v => validate(v.AsDouble));
 
     /// <summary>Exposes a string flag.</summary>
-    /// <inheritdoc cref="AddBoolFlag"/>
+    /// <inheritdoc cref="AddIntFlag"/>
     public LaunchDarklyConfigurationSource AddStringFlag(
-        string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, string? defaultValue = null) =>
-        AddPrimitive(FlagValueKind.String, flagKey, contextBuilder, configKey, LdValue.Of(defaultValue));
+        string flagKey, ContextBuilder? contextBuilder = null, string? configKey = null, string? defaultValue = null,
+        Func<string, string?>? validate = null) =>
+        AddPrimitive(FlagValueKind.String, flagKey, contextBuilder, configKey, LdValue.Of(defaultValue),
+            validate is null ? null : v => validate(v.AsString));
 
     /// <summary>
     /// Exposes a JSON flag as a configuration section. The value must deserialise to <typeparamref name="T"/>
@@ -77,12 +93,18 @@ public sealed class LaunchDarklyConfigurationSource : IConfigurationSource
     /// How strictly to check the value. Use <see cref="JsonFlagValidation.Partial"/> when other configuration
     /// sources supply some of the section.
     /// </param>
+    /// <param name="validate">
+    /// Application rules checked before the value is applied, such as rules across properties. Return null to
+    /// accept the value, or a reason to reject it, which is logged. It runs after annotation checks, and only
+    /// when they pass. It sees only this flag's value, not the section combined with other sources.
+    /// </param>
     /// <returns>This source.</returns>
     [RequiresUnreferencedCode("JSON flags use reflection to deserialise and validate T.")]
     [RequiresDynamicCode("JSON flags use reflection to deserialise and validate T.")]
     public LaunchDarklyConfigurationSource AddJsonFlag<T>(
         string flagKey, ContextBuilder? contextBuilder = null, string? sectionPrefix = null,
-        JsonSerializerOptions? jsonOptions = null, JsonFlagValidation validation = JsonFlagValidation.Full)
+        JsonSerializerOptions? jsonOptions = null, JsonFlagValidation validation = JsonFlagValidation.Full,
+        Func<T, string?>? validate = null)
         where T : class
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(flagKey);
@@ -92,8 +114,39 @@ public sealed class LaunchDarklyConfigurationSource : IConfigurationSource
         }
 
         _registrations.Add(new JsonFlagRegistration<T>(
-            flagKey, _contexts.Resolve(contextBuilder), sectionPrefix ?? flagKey, jsonOptions, validation));
+            flagKey, _contexts.Resolve(contextBuilder), sectionPrefix ?? flagKey, jsonOptions, validation, validate));
         return this;
+    }
+
+    /// <summary>
+    /// Exposes a JSON flag as a configuration section, checked by an options validator before it is applied,
+    /// so that a validator already registered with the options system can be reused.
+    /// </summary>
+    /// <remarks>
+    /// The validator is called with a null name. <see cref="ValidateOptionsResult.Fail(string)"/> rejects the
+    /// value and keeps the previous values; a skipped or successful result accepts it.
+    /// </remarks>
+    /// <typeparam name="T">The type describing the flag's shape. Properties it does not define are ignored.</typeparam>
+    /// <param name="flagKey">The LaunchDarkly flag key.</param>
+    /// <param name="validator">The options validator, run after annotation checks pass.</param>
+    /// <param name="contextBuilder">Context for this flag, combined with the default context if there is one.</param>
+    /// <param name="sectionPrefix">
+    /// The section to write to. Defaults to <paramref name="flagKey"/>; an empty string writes to the root.
+    /// </param>
+    /// <param name="jsonOptions">Deserialisation options. Defaults to <see cref="JsonSerializerDefaults.Web"/>.</param>
+    /// <param name="validation">How strictly to check the value against its data annotations.</param>
+    /// <returns>This source.</returns>
+    [RequiresUnreferencedCode("JSON flags use reflection to deserialise and validate T.")]
+    [RequiresDynamicCode("JSON flags use reflection to deserialise and validate T.")]
+    public LaunchDarklyConfigurationSource AddJsonFlag<T>(
+        string flagKey, IValidateOptions<T> validator, ContextBuilder? contextBuilder = null,
+        string? sectionPrefix = null, JsonSerializerOptions? jsonOptions = null,
+        JsonFlagValidation validation = JsonFlagValidation.Full)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(validator);
+        return AddJsonFlag<T>(flagKey, contextBuilder, sectionPrefix, jsonOptions, validation, value =>
+            validator.Validate(null, value) is { Failed: true } result ? result.FailureMessage : null);
     }
 
     /// <summary>
@@ -128,13 +181,14 @@ public sealed class LaunchDarklyConfigurationSource : IConfigurationSource
         new LaunchDarklyConfigurationProvider(_client, _registrations, _adoptionRules, _logger);
 
     private LaunchDarklyConfigurationSource AddPrimitive(
-        FlagValueKind kind, string flagKey, ContextBuilder? contextBuilder, string? configKey, LdValue defaultValue)
+        FlagValueKind kind, string flagKey, ContextBuilder? contextBuilder, string? configKey, LdValue defaultValue,
+        Func<LdValue, string?>? validate)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(flagKey);
         configKey ??= flagKey;
         ArgumentException.ThrowIfNullOrWhiteSpace(configKey);
         _registrations.Add(new PrimitiveFlagRegistration(
-            flagKey, _contexts.Resolve(contextBuilder), configKey, kind, defaultValue));
+            flagKey, _contexts.Resolve(contextBuilder), configKey, kind, defaultValue, validate));
         return this;
     }
 }

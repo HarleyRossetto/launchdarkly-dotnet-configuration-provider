@@ -12,6 +12,37 @@ internal abstract class FlagRegistration(string flagKey, Context context)
 
     public string FlagKey => flagKey;
 
+    /// <summary>The values in place before any value has been accepted.</summary>
+    public virtual IReadOnlyDictionary<string, string?> InitialValues => NoValues;
+
+    /// <summary>Runs an application validator, returning false and logging when it rejects the value or throws.</summary>
+    protected bool RunValidator<TValue>(Func<TValue, string?>? validate, TValue value, ILogger logger)
+    {
+        if (validate is null)
+        {
+            return true;
+        }
+
+        string? error;
+        try
+        {
+            error = validate(value);
+        }
+        catch (Exception exception)
+        {
+            Log.ValidatorFailed(logger, exception, flagKey);
+            return false;
+        }
+
+        if (error is null)
+        {
+            return true;
+        }
+
+        Log.ValidationFailed(logger, flagKey, error);
+        return false;
+    }
+
     /// <summary>Returns the flag's configuration values, or null to keep the previous ones.</summary>
     public abstract IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, ILogger logger);
 

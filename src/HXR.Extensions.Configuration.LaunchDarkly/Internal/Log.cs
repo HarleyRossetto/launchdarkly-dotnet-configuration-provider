@@ -38,4 +38,7 @@ internal static partial class Log
 
     [LoggerMessage(11, LogLevel.Warning, "LaunchDarkly client is not ready; flags with prefix '{KeyPrefix}' could not be listed.")]
     public static partial void AdoptionNotReady(ILogger logger, string keyPrefix);
+
+    [LoggerMessage(12, LogLevel.Error, "The validator for flag '{FlagKey}' failed; keeping the previous configuration.")]
+    public static partial void ValidatorFailed(ILogger logger, Exception exception, string flagKey);
 }

@@ -25,13 +25,16 @@ internal sealed class JsonFlagRegistration<T> : FlagRegistration, IJsonSection
 {
     private readonly JsonSerializerOptions _options;
     private readonly JsonFlagValidation _validation;
+    private readonly Func<T, string?>? _validate;
 
     public JsonFlagRegistration(
-        string flagKey, Context context, string section, JsonSerializerOptions? options, JsonFlagValidation validation)
+        string flagKey, Context context, string section, JsonSerializerOptions? options, JsonFlagValidation validation,
+        Func<T, string?>? validate = null)
         : base(flagKey, context)
     {
         Section = section;
         _validation = validation;
+        _validate = validate;
 
         // Copied so that the caller's instance is neither frozen nor able to change later.
         _options = options is null
@@ -78,11 +81,18 @@ internal sealed class JsonFlagRegistration<T> : FlagRegistration, IJsonSection
                 return null;
             }
 
+            // Runs only once annotations pass, so it never sees a value they rejected.
+            // It logs its own rejections and exceptions.
+            if (!RunValidator(_validate, instance, logger))
+            {
+                return null;
+            }
+
             return JsonConfigurationFlattener.Flatten(document.RootElement, Section, typeof(T), _options);
         }
         catch (Exception exception)
         {
-            // Converters, constructors and validators are application code and can throw anything.
+            // Converters, constructors and annotation validators are application code and can throw anything.
             Log.InvalidJson(logger, exception, FlagKey, typeof(T).Name);
             return null;
         }
