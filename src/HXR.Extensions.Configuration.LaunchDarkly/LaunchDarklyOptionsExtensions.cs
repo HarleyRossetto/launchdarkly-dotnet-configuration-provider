@@ -17,7 +17,7 @@ public static class LaunchDarklyOptionsExtensions
     /// the same type and name, because binding a section twice duplicates items in list properties.
     /// </remarks>
     /// <typeparam name="T">
-    /// The type passed to <see cref="LaunchDarklyConfigurationSource.AddJsonFlag{T}"/>.
+    /// The type passed to <see cref="LaunchDarklyConfigurationSource.AddJsonFlag{T}(string, LaunchDarkly.Sdk.ContextBuilder?, string?, System.Text.Json.JsonSerializerOptions?, JsonFlagValidation, Func{T, string?}?)"/>.
     /// </typeparam>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">

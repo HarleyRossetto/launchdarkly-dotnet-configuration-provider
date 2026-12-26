@@ -43,7 +43,7 @@ Numbers are written with the invariant culture, so they are safe in any locale. 
 
 ### Defaults
 
-Bool, int, double and string flags use `defaultValue` when a flag is missing, has the wrong type, or the client is not ready.
+Bool, int, double and string flags use `defaultValue` when a flag is missing, has the wrong type, or the client is not ready. A value rejected by a [custom validator](#custom-validation) is different: it keeps the previous value, and the default is used only if no value has been accepted yet.
 
 - **Give a default** when the fallback should override other sources.
 - **Leave it out** to write nothing, so `appsettings.json` or the default in your options class applies.
@@ -89,6 +89,33 @@ Outside ASP.NET Core, `ValidateDataAnnotations()` needs the `Microsoft.Extension
 - **A failed combined check does not keep the previous values.** By then the flag has been applied, so reading the options throws `OptionsValidationException` until the configuration is valid again.
 - **Arrays merge by position.** If `appsettings.json` lists three items and the flag supplies one, the flag replaces the first and the other two remain. This is how .NET configuration layers arrays.
 - **An explicit `null` counts as supplied.** It is written to configuration, and is rejected by `[Required]` in `Partial` mode.
+
+### Custom validation
+
+For rules that annotations can't express, such as checks across properties, pass a validator. It runs before anything is written. A rejected value is logged, the previous values stay, and no change notification is raised, as with a failed annotation check.
+
+```csharp
+.AddJsonFlag<RateLimitOptions>("rate-limits", sectionPrefix: "RateLimits",
+    validate: value => value.Burst >= value.Limit ? null : "Burst must be at least Limit.")
+
+// Or reuse a validator class that is also registered with the options system:
+.AddJsonFlag<RateLimitOptions>("rate-limits", new RateLimitOptionsValidator(), sectionPrefix: "RateLimits")
+```
+
+- **Return null to accept** a value, or a message to reject it. A validator that throws also rejects the value.
+- **An `IValidateOptions<T>`** is called with a null name. `Fail` rejects; `Skip` and `Success` accept.
+- **It runs after annotation checks,** and only if they pass. With `JsonFlagValidation.None` it is the only check.
+- **It sees only the flag's value,** not the section combined with other sources, as with `Partial`.
+- **You construct it yourself,** because configuration is built before the service container exists.
+
+Int, double and string flags take a validator too:
+
+```csharp
+.AddIntFlag("max-connections", configKey: "Database:MaxConnections", defaultValue: 20,
+    validate: value => value is >= 1 and <= 500 ? null : "Must be between 1 and 500.")
+```
+
+A rejected value keeps the previous one. If no value has been accepted yet, `defaultValue` is written, or nothing when there is no default. `defaultValue` itself is not validated.
 
 ## Registering options classes
 
@@ -158,7 +185,7 @@ Configuration is shared by the whole process. Use contexts that describe the app
 ## Things to know
 
 - **Reload notifications are broad.** .NET can notify every options type bound to the same configuration, not only the one whose flag changed.
-- **Flag validation covers one flag's value only.** If other sources can also set the section, add `ValidateDataAnnotations()` to the options as well.
+- **Flag validation covers one flag's value only.** This includes custom validators. If other sources can also set the section, validate the options as well, for example with `ValidateDataAnnotations()` or the same `IValidateOptions<T>`.
 - **Large integers lose precision.** The SDK stores numbers as doubles, so send integers beyond 2^53 as strings.
 - **Previous JSON values belong to a provider instance.** Changing the sources of a `ConfigurationManager` can rebuild providers and discard them.
 - **Flag values are not written by the provider's own log messages.** Exceptions and validation messages from your types are logged as they are.

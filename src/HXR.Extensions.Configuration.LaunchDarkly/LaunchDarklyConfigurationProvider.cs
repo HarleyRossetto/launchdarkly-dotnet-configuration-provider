@@ -25,7 +25,11 @@ public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, I
         _logger = logger;
         _registrations = [.. registrations];
         _slices = new IReadOnlyDictionary<string, string?>[_registrations.Length];
-        Array.Fill(_slices, FlagRegistration.NoValues);
+        for (var i = 0; i < _registrations.Length; i++)
+        {
+            _slices[i] = _registrations[i].InitialValues;
+        }
+
         var explicitKeys = _registrations.Select(r => r.FlagKey).ToHashSet(StringComparer.Ordinal);
         _adopted = [.. adoptionRules.Select(rule => new AdoptedFlagSet(rule, explicitKeys))];
     }
