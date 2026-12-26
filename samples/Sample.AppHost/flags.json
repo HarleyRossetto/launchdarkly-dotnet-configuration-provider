@@ -1,0 +1,9 @@
+{
+  // Edit this file while the AppHost is running and the sample updates within about a second.
+  // "flagValues" holds simple values. Use "flags" and "segments" for full definitions with targeting.
+  "flagValues": {
+    "checkout-options": { "title": "Checkout", "maxItems": 10 },
+    "enable-express": false,
+    "config-Banner__Text": "Welcome"
+  }
+}

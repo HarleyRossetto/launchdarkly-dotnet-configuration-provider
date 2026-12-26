@@ -1,0 +1,62 @@
+using System.Globalization;
+using LaunchDarkly.Sdk;
+using LaunchDarkly.Sdk.Server.Interfaces;
+using Microsoft.Extensions.Logging;
+
+namespace HXR.Extensions.Configuration.LaunchDarkly.Internal;
+
+internal enum FlagValueKind
+{
+    Bool,
+    Int,
+    Double,
+    String,
+}
+
+/// <summary>A flag that maps to a single configuration key.</summary>
+internal sealed class PrimitiveFlagRegistration(
+    string flagKey, Context context, string configKey, FlagValueKind kind, LdValue defaultValue)
+    : FlagRegistration(flagKey, context)
+{
+    public override IReadOnlyDictionary<string, string?> Evaluate(ILdClient client, ILogger logger)
+    {
+        if (TryGetValue(client, logger, defaultValue, out var value))
+        {
+            if (Matches(value))
+            {
+                return Single(value);
+            }
+
+            Log.WrongType(logger, FlagKey, kind.ToString(), value.Type.ToString());
+        }
+
+        return defaultValue.IsNull ? NoValues : Single(defaultValue);
+    }
+
+    private Dictionary<string, string?> Single(LdValue value) => new() { [configKey] = Format(value) };
+
+    private bool Matches(LdValue value) => kind switch
+    {
+        FlagValueKind.Bool => value.Type == LdValueType.Bool,
+        FlagValueKind.Int => value.IsNumber && double.IsInteger(value.AsDouble)
+            && value.AsDouble is >= int.MinValue and <= int.MaxValue,
+        FlagValueKind.Double => value.IsNumber,
+        _ => value.IsString,
+    };
+
+    private static string Format(LdValue value) => value.Type switch
+    {
+        LdValueType.Bool => value.AsBool.ToString(),
+        LdValueType.Number => FormatNumber(value.AsDouble),
+        _ => value.AsString,
+    };
+
+    /// <summary>Formats a number so that it round-trips and exact integers never use exponents.</summary>
+    internal static string FormatNumber(double number)
+    {
+        const double maxExactInteger = 1L << 53;
+        return double.IsInteger(number) && Math.Abs(number) <= maxExactInteger
+            ? ((long)number).ToString(CultureInfo.InvariantCulture)
+            : number.ToString("R", CultureInfo.InvariantCulture);
+    }
+}

@@ -1,0 +1,179 @@
+using HXR.Extensions.Configuration.LaunchDarkly.Internal;
+using LaunchDarkly.Sdk.Server.Interfaces;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+
+namespace HXR.Extensions.Configuration.LaunchDarkly;
+
+/// <summary>Supplies configuration values from LaunchDarkly flags and reloads when they change.</summary>
+public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, IDisposable
+{
+    private readonly ILdClient _client;
+    private readonly ILogger _logger;
+    private readonly FlagRegistration[] _registrations;
+    private readonly IReadOnlyDictionary<string, string?>[] _slices;
+    private readonly AdoptedFlagSet[] _adopted;
+    private readonly HashSet<string> _reportedConflicts = [with(StringComparer.OrdinalIgnoreCase)];
+    private readonly Lock _lock = new();
+    private bool _subscribed;
+    private bool _disposed;
+
+    internal LaunchDarklyConfigurationProvider(
+        ILdClient client, IEnumerable<FlagRegistration> registrations, IEnumerable<AdoptionRule> adoptionRules, ILogger logger)
+    {
+        _client = client;
+        _logger = logger;
+        _registrations = [.. registrations];
+        _slices = new IReadOnlyDictionary<string, string?>[_registrations.Length];
+        Array.Fill(_slices, FlagRegistration.NoValues);
+        var explicitKeys = _registrations.Select(r => r.FlagKey).ToHashSet(StringComparer.Ordinal);
+        _adopted = [.. adoptionRules.Select(rule => new AdoptedFlagSet(rule, explicitKeys))];
+    }
+
+    /// <inheritdoc/>
+    public override void Load()
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            // Subscribe before evaluating so that an update arriving in between is not lost.
+            if (!_subscribed)
+            {
+                _client.FlagTracker.FlagChanged += OnFlagChanged;
+                _client.DataSourceStatusProvider.StatusChanged += OnStatusChanged;
+                _subscribed = true;
+            }
+
+            RefreshAll();
+            Publish();
+        }
+    }
+
+    /// <summary>Stops listening for changes. The LaunchDarkly client is left running.</summary>
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_subscribed)
+            {
+                _client.FlagTracker.FlagChanged -= OnFlagChanged;
+                _client.DataSourceStatusProvider.StatusChanged -= OnStatusChanged;
+                _subscribed = false;
+            }
+
+            _disposed = true;
+        }
+    }
+
+    private void OnFlagChanged(object? sender, FlagChangeEvent change) => Update(() => RefreshFlag(change.Key));
+
+    private void OnStatusChanged(object? sender, DataSourceStatus status)
+    {
+        // Covers a client that finishes connecting around the time of the initial load.
+        if (status.State == DataSourceState.Valid)
+        {
+            Update(RefreshAll);
+        }
+    }
+
+    private void Update(Action refresh)
+    {
+        try
+        {
+            bool changed;
+
+            // The SDK may deliver events concurrently and out of order. Reading current values
+            // inside the lock means the last update to finish always reflects the latest state.
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                refresh();
+                changed = Publish();
+            }
+
+            // Outside the lock because this runs application callbacks.
+            if (changed)
+            {
+                OnReload();
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.UpdateFailed(_logger, exception);
+        }
+    }
+
+    private void RefreshAll()
+    {
+        for (var i = 0; i < _registrations.Length; i++)
+        {
+            Refresh(i);
+        }
+
+        foreach (var set in _adopted)
+        {
+            set.RefreshAll(_client, _logger);
+        }
+    }
+
+    private void RefreshFlag(string flagKey)
+    {
+        for (var i = 0; i < _registrations.Length; i++)
+        {
+            if (string.Equals(_registrations[i].FlagKey, flagKey, StringComparison.Ordinal))
+            {
+                Refresh(i);
+            }
+        }
+
+        foreach (var set in _adopted)
+        {
+            set.RefreshFlag(flagKey, _client, _logger);
+        }
+    }
+
+    private void Refresh(int index) =>
+        _slices[index] = _registrations[index].Evaluate(_client, _logger) ?? _slices[index];
+
+    /// <summary>Combines all values and returns whether anything changed.</summary>
+    private bool Publish()
+    {
+        var merged = Merge(_adopted.SelectMany(set => set.Slices));
+        foreach (var (key, value) in Merge(_slices))
+        {
+            merged[key] = value;
+        }
+
+        if (merged.Count == Data.Count &&
+            merged.All(pair => Data.TryGetValue(pair.Key, out var current) && current == pair.Value))
+        {
+            return false;
+        }
+
+        Data = merged;
+        return true;
+    }
+
+    private Dictionary<string, string?> Merge(IEnumerable<IReadOnlyDictionary<string, string?>> slices)
+    {
+        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in slices.SelectMany(static slice => slice))
+        {
+            if (!merged.TryAdd(key, value))
+            {
+                merged[key] = value;
+                if (_reportedConflicts.Add(key))
+                {
+                    Log.DuplicateConfigurationKey(_logger, key);
+                }
+            }
+        }
+
+        return merged;
+    }
+}

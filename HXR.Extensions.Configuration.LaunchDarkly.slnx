@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HXR.Extensions.Configuration.LaunchDarkly/HXR.Extensions.Configuration.LaunchDarkly.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HXR.Extensions.Configuration.LaunchDarkly.Tests/HXR.Extensions.Configuration.LaunchDarkly.Tests.csproj" />
+    <Project Path="tests/HXR.Extensions.Configuration.LaunchDarkly.IntegrationTests/HXR.Extensions.Configuration.LaunchDarkly.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Sample.AppHost/Sample.AppHost.csproj" />
+    <Project Path="samples/Sample.Web/Sample.Web.csproj" />
+  </Folder>
+</Solution>
