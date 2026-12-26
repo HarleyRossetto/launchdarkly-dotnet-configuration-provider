@@ -116,7 +116,7 @@ public sealed class PrimitiveFlagTests : IDisposable
 
         Assert.Equal("7", config["i"]);
         Assert.Single(config.AsEnumerable());
-        Assert.True(env.Logged(LogLevel.Warning, "not ready"));
+        Assert.True(env.Logged(LogLevel.Warning, "could not be evaluated"));
     }
 
     [Fact]

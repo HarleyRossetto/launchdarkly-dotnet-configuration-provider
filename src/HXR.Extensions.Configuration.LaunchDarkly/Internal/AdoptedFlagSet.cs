@@ -76,10 +76,10 @@ internal sealed class AdoptedFlagSet(AdoptionRule rule, IReadOnlySet<string> exp
         }
 
         var detail = client.JsonVariationDetail(flagKey, rule.Context, LdValue.Null);
-        if (detail.Reason.ErrorKind is { } error and not EvaluationErrorKind.FlagNotFound)
+        if (FlagRegistration.IsTransient(detail.Reason.ErrorKind))
         {
-            // The flag still exists but could not be read, so keep its last known values.
-            Log.NoValue(logger, flagKey, EvaluationReason.ErrorReason(error));
+            // The flag could not be read, so keep its last known values.
+            Log.EvaluationFailed(logger, flagKey, detail.Reason);
             return;
         }
 

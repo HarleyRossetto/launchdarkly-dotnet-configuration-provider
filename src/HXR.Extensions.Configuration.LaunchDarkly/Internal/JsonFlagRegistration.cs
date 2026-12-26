@@ -57,7 +57,7 @@ internal sealed class JsonFlagRegistration<T> : FlagRegistration, IJsonSection
 
     public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, ILogger logger)
     {
-        if (!TryGetValue(client, logger, LdValue.Null, out var value))
+        if (TryGetValue(client, logger, LdValue.Null, out var value) is not FlagRead.Value)
         {
             return null;
         }

@@ -43,7 +43,13 @@ Numbers are written with the invariant culture, so they are safe in any locale. 
 
 ### Defaults
 
-Bool, int, double and string flags use `defaultValue` when a flag is missing, has the wrong type, or the client is not ready. A value rejected by a [custom validator](#custom-validation) is different: it keeps the previous value, and the default is used only if no value has been accepted yet.
+Bool, int, double and string flags use `defaultValue` when a flag is missing, switched off without an off variation, or has the wrong type.
+
+Some failures keep the previous value instead, and the default is used only if no value has been accepted yet:
+- **The flag can't be evaluated:** the client isn't ready, the flag is malformed, or a persistent store is down (in daemon mode, for example). A warning is logged, and configuration holds steady during an outage.
+- **A [custom validator](#custom-validation) rejects the value.**
+
+The same applies to JSON and adopted flags.
 
 - **Give a default** when the fallback should override other sources.
 - **Leave it out** to write nothing, so `appsettings.json` or the default in your options class applies.
