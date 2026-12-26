@@ -6,9 +6,6 @@ namespace HXR.Extensions.Configuration.LaunchDarkly.Internal;
 /// <summary>Log messages. Flag values are deliberately never included.</summary>
 internal static partial class Log
 {
-    [LoggerMessage(1, LogLevel.Warning, "LaunchDarkly client is not ready; flag '{FlagKey}' is using its fallback behaviour.")]
-    public static partial void ClientNotReady(ILogger logger, string flagKey);
-
     [LoggerMessage(2, LogLevel.Warning, "Flag '{FlagKey}' returned no value ({Reason}); using its fallback behaviour.")]
     public static partial void NoValue(ILogger logger, string flagKey, EvaluationReason reason);
 
@@ -41,4 +38,7 @@ internal static partial class Log
 
     [LoggerMessage(12, LogLevel.Error, "The validator for flag '{FlagKey}' failed; keeping the previous configuration.")]
     public static partial void ValidatorFailed(ILogger logger, Exception exception, string flagKey);
+
+    [LoggerMessage(13, LogLevel.Warning, "Flag '{FlagKey}' could not be evaluated ({Reason}); keeping the previous configuration.")]
+    public static partial void EvaluationFailed(ILogger logger, string flagKey, EvaluationReason reason);
 }

@@ -24,7 +24,14 @@ internal sealed class PrimitiveFlagRegistration(
 
     public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, ILogger logger)
     {
-        if (TryGetValue(client, logger, defaultValue, out var value))
+        var read = TryGetValue(client, logger, defaultValue, out var value);
+        if (read is FlagRead.Failed)
+        {
+            // An outage keeps the last value: the default only before any value was accepted.
+            return null;
+        }
+
+        if (read is FlagRead.Value)
         {
             if (Matches(value))
             {
@@ -42,7 +49,7 @@ internal sealed class PrimitiveFlagRegistration(
 
     private bool Matches(LdValue value) => kind switch
     {
-        FlagValueKind.Bool => value.Type == LdValueType.Bool,
+        FlagValueKind.Bool => value.Type is LdValueType.Bool,
         FlagValueKind.Int => value.IsNumber && double.IsInteger(value.AsDouble)
             && value.AsDouble is >= int.MinValue and <= int.MaxValue,
         FlagValueKind.Double => value.IsNumber,
