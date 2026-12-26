@@ -175,6 +175,30 @@ source.AdoptFlags("config-");
 > source.AdoptFlags("config-", filter: key => key.StartsWith("config-Banner"));
 > ```
 
+## Daemon mode: refreshing on an interval
+
+In daemon mode the SDK reads flags straight from a persistent store, such as Redis or Valkey, that something else writes (`Components.ExternalUpdatesOnly`). The SDK can't tell when the store changes, so it raises no change events and the provider would never update. `RefreshEvery` re-evaluates every flag on a timer instead:
+
+```csharp
+using var client = new LdClient(LdConfiguration.Builder(sdkKey)
+    .DataSource(Components.ExternalUpdatesOnly)
+    .DataStore(Components.PersistentDataStore(Redis.DataStore()) // LaunchDarkly.ServerSdk.Redis
+        .CacheTime(TimeSpan.FromSeconds(30)))
+    .Build());
+
+builder.Configuration.AddLaunchDarkly(client, source => source
+    .RefreshEvery(TimeSpan.FromSeconds(30))
+    .AddJsonFlag<RateLimitOptions>("rate-limits", sectionPrefix: "RateLimits"));
+```
+
+> **Use it only in daemon mode.** With streaming, polling or a Relay Proxy, the SDK's flag data changes only when the data source applies an update, and every update raises a change event that the provider already handles. A timer there only repeats evaluations whose results can't have changed. If a change event arrives while an interval is set, the provider logs a warning saying so, once.
+
+- **How quickly changes arrive:** within the interval plus the store's cache time (`CacheTime`). An interval much shorter than the cache time mostly re-reads the cache, so set the interval to about the same length as the cache time.
+- **Cost:** each tick evaluates every registered flag, and lists the flags of each `AdoptFlags` rule. Evaluations within the cache time are served from memory; the rest read the store.
+- **Reloads:** a reload is raised only when a value changed. Flag versions don't matter, because values are compared directly.
+- **Store outages:** flags that can't be read keep their previous values. The problem is logged once per flag, and recovery once, not on every tick.
+- **Timing:** the first refresh comes one interval after loading, a tick is skipped while the previous one is still running, and the timer stops when the configuration is disposed. Intervals run from 1 second to 49 days. Pass a `TimeProvider` to control the timer in tests.
+
 ## Contexts
 
 | Default context | Flag context | Evaluated with |
@@ -194,6 +218,8 @@ Configuration is shared by the whole process. Use contexts that describe the app
 - **Flag validation covers one flag's value only.** This includes custom validators. If other sources can also set the section, validate the options as well, for example with `ValidateDataAnnotations()` or the same `IValidateOptions<T>`.
 - **Large integers lose precision.** The SDK stores numbers as doubles, so send integers beyond 2^53 as strings.
 - **Previous JSON values belong to a provider instance.** Changing the sources of a `ConfigurationManager` can rebuild providers and discard them.
+- **A problem with a flag is logged once while it lasts.** A rejected value, a missing flag or an evaluation error is logged again only when the problem changes, or after the flag has been applied in between. When a flag that had a problem is applied again, that is logged at Information level.
+- **`RefreshEvery` is for daemon mode only.** See [Daemon mode](#daemon-mode-refreshing-on-an-interval).
 - **Flag values are not written by the provider's own log messages.** Exceptions and validation messages from your types are logged as they are.
 
 ## Running the sample with Aspire

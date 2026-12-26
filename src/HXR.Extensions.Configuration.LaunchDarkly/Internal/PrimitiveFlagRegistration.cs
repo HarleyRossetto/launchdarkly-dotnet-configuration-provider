@@ -1,7 +1,6 @@
 using System.Globalization;
 using LaunchDarkly.Sdk;
 using LaunchDarkly.Sdk.Server.Interfaces;
-using Microsoft.Extensions.Logging;
 
 namespace HXR.Extensions.Configuration.LaunchDarkly.Internal;
 
@@ -22,9 +21,9 @@ internal sealed class PrimitiveFlagRegistration(
     public override IReadOnlyDictionary<string, string?> InitialValues =>
         defaultValue.IsNull ? NoValues : Single(defaultValue);
 
-    public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, ILogger logger)
+    public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, FlagLog log)
     {
-        var read = TryGetValue(client, logger, defaultValue, out var value);
+        var read = TryGetValue(client, log, defaultValue, out var value);
         if (read is FlagRead.Failed)
         {
             // An outage keeps the last value: the default only before any value was accepted.
@@ -36,10 +35,16 @@ internal sealed class PrimitiveFlagRegistration(
             if (Matches(value))
             {
                 // A rejected value keeps the previous one: the default only before any value was accepted.
-                return RunValidator(validate, value, logger) ? Single(value) : null;
+                if (!RunValidator(validate, value, log))
+                {
+                    return null;
+                }
+
+                log.Applied(FlagKey);
+                return Single(value);
             }
 
-            Log.WrongType(logger, FlagKey, kind.ToString(), value.Type.ToString());
+            log.WrongType(FlagKey, kind.ToString(), value.Type.ToString());
         }
 
         return defaultValue.IsNull ? NoValues : Single(defaultValue);
