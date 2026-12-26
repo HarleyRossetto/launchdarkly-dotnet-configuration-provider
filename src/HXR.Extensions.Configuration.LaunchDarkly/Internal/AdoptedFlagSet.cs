@@ -1,7 +1,6 @@
 using System.Text.Json;
 using LaunchDarkly.Sdk;
 using LaunchDarkly.Sdk.Server.Interfaces;
-using Microsoft.Extensions.Logging;
 
 namespace HXR.Extensions.Configuration.LaunchDarkly.Internal;
 
@@ -27,51 +26,55 @@ internal sealed class AdoptedFlagSet(AdoptionRule rule, IReadOnlySet<string> exp
 
     public IEnumerable<IReadOnlyDictionary<string, string?>> Slices => _slices.Values;
 
-    public void RefreshAll(ILdClient client, ILogger logger)
+    public void RefreshAll(ILdClient client, FlagLog log)
     {
         // Used only to discover keys. It sends no evaluation events, so relying on its values
         // would make adopted flags look unused in LaunchDarkly.
         var state = client.AllFlagsState(rule.Context);
         if (!state.Valid)
         {
-            Log.AdoptionNotReady(logger, rule.KeyPrefix);
+            log.AdoptionNotReady(rule.KeyPrefix);
             return;
         }
+
+        log.AdoptionReady(rule.KeyPrefix);
 
         var flagKeys = state.ToValuesJsonMap().Keys.Where(IsCandidate).ToHashSet(StringComparer.Ordinal);
         foreach (var removed in _slices.Keys.Where(key => !flagKeys.Contains(key)).ToList())
         {
             _slices.Remove(removed);
+            log.Forget(removed);
         }
 
         foreach (var flagKey in flagKeys)
         {
-            Refresh(flagKey, client, logger);
+            Refresh(flagKey, client, log);
         }
     }
 
-    public void RefreshFlag(string flagKey, ILdClient client, ILogger logger)
+    public void RefreshFlag(string flagKey, ILdClient client, FlagLog log)
     {
         if (IsCandidate(flagKey))
         {
-            Refresh(flagKey, client, logger);
+            Refresh(flagKey, client, log);
         }
     }
 
     private bool IsCandidate(string flagKey) =>
         flagKey.StartsWith(rule.KeyPrefix, StringComparison.Ordinal) && !explicitKeys.Contains(flagKey);
 
-    private void Refresh(string flagKey, ILdClient client, ILogger logger)
+    private void Refresh(string flagKey, ILdClient client, FlagLog log)
     {
-        if (!PassesFilter(flagKey, logger))
+        if (!PassesFilter(flagKey, log))
         {
+            // Not forgotten: a filter that throws must not be logged again on every refresh.
             _slices.Remove(flagKey);
             return;
         }
 
         if (rule.MapKey(flagKey) is not { } configKey)
         {
-            Log.InvalidAdoptedKey(logger, flagKey);
+            log.InvalidAdoptedKey(flagKey);
             return;
         }
 
@@ -79,26 +82,28 @@ internal sealed class AdoptedFlagSet(AdoptionRule rule, IReadOnlySet<string> exp
         if (FlagRegistration.IsTransient(detail.Reason.ErrorKind))
         {
             // The flag could not be read, so keep its last known values.
-            Log.EvaluationFailed(logger, flagKey, detail.Reason);
+            log.EvaluationFailed(flagKey, detail.Reason);
             return;
         }
 
         if (detail.IsDefaultValue || detail.Value.IsNull)
         {
             _slices.Remove(flagKey);
+            log.Forget(flagKey);
             return;
         }
 
         using var document = JsonDocument.Parse(detail.Value.ToJsonString());
         if (!_slices.ContainsKey(flagKey))
         {
-            Log.FlagAdopted(logger, flagKey, configKey);
+            Log.FlagAdopted(log.Logger, flagKey, configKey);
         }
 
         _slices[flagKey] = JsonConfigurationFlattener.Flatten(document.RootElement, configKey);
+        log.Applied(flagKey);
     }
 
-    private bool PassesFilter(string flagKey, ILogger logger)
+    private bool PassesFilter(string flagKey, FlagLog log)
     {
         try
         {
@@ -106,7 +111,7 @@ internal sealed class AdoptedFlagSet(AdoptionRule rule, IReadOnlySet<string> exp
         }
         catch (Exception exception)
         {
-            Log.AdoptionFilterFailed(logger, exception, flagKey);
+            log.AdoptionFilterFailed(exception, flagKey);
             return false;
         }
     }

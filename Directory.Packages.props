@@ -8,6 +8,7 @@
     <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.2" />
     <PackageVersion Include="LaunchDarkly.ServerSdk" Version="8.19.0" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.1.0" />
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>

@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using LaunchDarkly.Sdk;
 using LaunchDarkly.Sdk.Server.Interfaces;
-using Microsoft.Extensions.Logging;
 
 namespace HXR.Extensions.Configuration.LaunchDarkly.Internal;
 
@@ -55,16 +54,16 @@ internal sealed class JsonFlagRegistration<T> : FlagRegistration, IJsonSection
 
     public Type ValueType => typeof(T);
 
-    public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, ILogger logger)
+    public override IReadOnlyDictionary<string, string?>? Evaluate(ILdClient client, FlagLog log)
     {
-        if (TryGetValue(client, logger, LdValue.Null, out var value) is not FlagRead.Value)
+        if (TryGetValue(client, log, LdValue.Null, out var value) is not FlagRead.Value)
         {
             return null;
         }
 
         if (value.Type is not (LdValueType.Object or LdValueType.Array))
         {
-            Log.WrongType(logger, FlagKey, "a JSON object or array", value.Type.ToString());
+            log.WrongType(FlagKey, "a JSON object or array", value.Type.ToString());
             return null;
         }
 
@@ -77,23 +76,25 @@ internal sealed class JsonFlagRegistration<T> : FlagRegistration, IJsonSection
             var errors = Validate(instance, document.RootElement);
             if (errors.Count > 0)
             {
-                Log.ValidationFailed(logger, FlagKey, string.Join(" ", errors));
+                log.ValidationFailed(FlagKey, string.Join(" ", errors));
                 return null;
             }
 
             // Runs only once annotations pass, so it never sees a value they rejected.
             // It logs its own rejections and exceptions.
-            if (!RunValidator(_validate, instance, logger))
+            if (!RunValidator(_validate, instance, log))
             {
                 return null;
             }
 
-            return JsonConfigurationFlattener.Flatten(document.RootElement, Section, typeof(T), _options);
+            var values = JsonConfigurationFlattener.Flatten(document.RootElement, Section, typeof(T), _options);
+            log.Applied(FlagKey);
+            return values;
         }
         catch (Exception exception)
         {
             // Converters, constructors and annotation validators are application code and can throw anything.
-            Log.InvalidJson(logger, exception, FlagKey, typeof(T).Name);
+            log.InvalidJson(exception, FlagKey, typeof(T).Name);
             return null;
         }
     }

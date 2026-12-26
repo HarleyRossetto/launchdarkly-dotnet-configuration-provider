@@ -1,8 +1,5 @@
-using System.Collections.Concurrent;
-using LaunchDarkly.Sdk.Server.Subsystems;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
-using static LaunchDarkly.Sdk.Server.Subsystems.DataStoreTypes;
 
 namespace HXR.Extensions.Configuration.LaunchDarkly.Tests;
 
@@ -131,71 +128,5 @@ public sealed class EvaluationErrorTests : IDisposable
     private sealed class Limits
     {
         public int Limit { get; set; }
-    }
-}
-
-/// <summary>An in-memory persistent store that can be made to fail, like a store during an outage.</summary>
-internal sealed class FlakyPersistentStore : IPersistentDataStore, IComponentConfigurer<IPersistentDataStore>
-{
-    private readonly ConcurrentDictionary<string, SerializedItemDescriptor> _flags = new();
-    private int _version;
-
-    public volatile bool Failing;
-
-    public void Set(string key, LdValue value) => Put(key, $$$"""
-        {"key":"{{{key}}}","version":{{{Interlocked.Increment(ref _version)}}},"on":true,"salt":"",
-         "variations":[{{{value.ToJsonString()}}}],"fallthrough":{"variation":0}}
-        """);
-
-    /// <summary>Stores a flag whose fallthrough names a variation that does not exist.</summary>
-    public void SetMalformed(string key) => Put(key, $$$"""
-        {"key":"{{{key}}}","version":{{{Interlocked.Increment(ref _version)}}},"on":true,"salt":"",
-         "variations":[1],"fallthrough":{"variation":5}}
-        """);
-
-    public void Delete(string key) =>
-        _flags[key] = new SerializedItemDescriptor(Interlocked.Increment(ref _version), true, null);
-
-    private void Put(string key, string json) =>
-        _flags[key] = new SerializedItemDescriptor(_version, false, json);
-
-    public IPersistentDataStore Build(LdClientContext context) => this;
-
-    public void Init(FullDataSet<SerializedItemDescriptor> allData) => ThrowIfFailing();
-
-    public SerializedItemDescriptor? Get(DataKind kind, string key)
-    {
-        ThrowIfFailing();
-        return kind == DataModel.Features && _flags.TryGetValue(key, out var item) ? item : null;
-    }
-
-    public KeyedItems<SerializedItemDescriptor> GetAll(DataKind kind)
-    {
-        ThrowIfFailing();
-        return new KeyedItems<SerializedItemDescriptor>(kind == DataModel.Features
-            ? _flags.Select(static pair => new KeyValuePair<string, SerializedItemDescriptor>(pair.Key, pair.Value))
-            : []);
-    }
-
-    public bool Upsert(DataKind kind, string key, SerializedItemDescriptor item) => throw new NotSupportedException();
-
-    public bool Initialized()
-    {
-        ThrowIfFailing();
-        return true;
-    }
-
-    public bool IsStoreAvailable() => !Failing;
-
-    public void Dispose()
-    {
-    }
-
-    private void ThrowIfFailing()
-    {
-        if (Failing)
-        {
-            throw new IOException("The store is unavailable.");
-        }
     }
 }

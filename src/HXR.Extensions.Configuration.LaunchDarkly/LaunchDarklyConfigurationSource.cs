@@ -22,6 +22,7 @@ public sealed class LaunchDarklyConfigurationSource : IConfigurationSource
     private readonly ContextResolver _contexts;
     private readonly List<FlagRegistration> _registrations = [];
     private readonly List<AdoptionRule> _adoptionRules = [];
+    private RefreshSchedule? _refresh;
 
     internal LaunchDarklyConfigurationSource(ILdClient client, ContextBuilder? defaultContext, ILoggerFactory? loggerFactory)
     {
@@ -176,9 +177,37 @@ public sealed class LaunchDarklyConfigurationSource : IConfigurationSource
         return this;
     }
 
+    /// <summary>
+    /// Re-evaluates every flag on a fixed interval. <b>Use this only in daemon mode</b>, where the client reads
+    /// flags from a persistent store (<c>Components.ExternalUpdatesOnly</c>) and so raises no change events.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Other data sources (streaming, polling or a Relay Proxy) raise a change event for every update, and the
+    /// provider already refreshes on those. With them, the interval only repeats evaluations that cannot have
+    /// changed, and a warning is logged the first time a change event arrives.
+    /// </para>
+    /// <para>
+    /// Each tick evaluates every registered flag and lists the flags of each adoption rule. A reload is raised
+    /// only when a value changed. Changes in the store appear within the interval plus the store's cache TTL.
+    /// A tick is skipped while the previous one is still running. If the store cannot be read, the previous
+    /// values are kept and the problem is logged once until it is resolved.
+    /// </para>
+    /// </remarks>
+    /// <param name="interval">Time between refreshes, from one second to 49 days. The first comes one interval after loading.</param>
+    /// <param name="timeProvider">The clock for the timer. Defaults to <see cref="TimeProvider.System"/>.</param>
+    /// <returns>This source.</returns>
+    public LaunchDarklyConfigurationSource RefreshEvery(TimeSpan interval, TimeProvider? timeProvider = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(interval, RefreshSchedule.MinimumInterval);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(interval, RefreshSchedule.MaximumInterval);
+        _refresh = new RefreshSchedule(interval, timeProvider ?? TimeProvider.System);
+        return this;
+    }
+
     /// <inheritdoc/>
     public IConfigurationProvider Build(IConfigurationBuilder builder) =>
-        new LaunchDarklyConfigurationProvider(_client, _registrations, _adoptionRules, _logger);
+        new LaunchDarklyConfigurationProvider(_client, _registrations, _adoptionRules, _logger, _refresh);
 
     private LaunchDarklyConfigurationSource AddPrimitive(
         FlagValueKind kind, string flagKey, ContextBuilder? contextBuilder, string? configKey, LdValue defaultValue,

@@ -10,19 +10,27 @@ public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, I
 {
     private readonly ILdClient _client;
     private readonly ILogger _logger;
+    private readonly FlagLog _log;
+    private readonly RefreshSchedule? _refresh;
     private readonly FlagRegistration[] _registrations;
     private readonly IReadOnlyDictionary<string, string?>[] _slices;
     private readonly AdoptedFlagSet[] _adopted;
     private readonly HashSet<string> _reportedConflicts = [with(StringComparer.OrdinalIgnoreCase)];
     private readonly Lock _lock = new();
+    private ITimer? _timer;
+    private int _ticking;
+    private int _warnedAboutEvents;
     private bool _subscribed;
     private bool _disposed;
 
     internal LaunchDarklyConfigurationProvider(
-        ILdClient client, IEnumerable<FlagRegistration> registrations, IEnumerable<AdoptionRule> adoptionRules, ILogger logger)
+        ILdClient client, IEnumerable<FlagRegistration> registrations, IEnumerable<AdoptionRule> adoptionRules,
+        ILogger logger, RefreshSchedule? refresh = null)
     {
         _client = client;
         _logger = logger;
+        _log = new FlagLog(logger);
+        _refresh = refresh;
         _registrations = [.. registrations];
         _slices = new IReadOnlyDictionary<string, string?>[_registrations.Length];
         for (var i = 0; i < _registrations.Length; i++)
@@ -51,6 +59,15 @@ public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, I
 
             RefreshAll();
             Publish();
+
+            // Started after the first load, so the first tick comes one interval later.
+            if (_refresh is { } refresh && _timer is null)
+            {
+                _timer = refresh.TimeProvider.CreateTimer(
+                    static state => ((LaunchDarklyConfigurationProvider)state!).OnTick(),
+                    this, refresh.Interval, refresh.Interval);
+                Log.RefreshStarted(_logger, refresh.Interval);
+            }
         }
     }
 
@@ -66,11 +83,41 @@ public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, I
                 _subscribed = false;
             }
 
+            // A tick already waiting for the lock sees _disposed and does nothing.
+            _timer?.Dispose();
+            _timer = null;
             _disposed = true;
         }
     }
 
-    private void OnFlagChanged(object? sender, FlagChangeEvent change) => Update(() => RefreshFlag(change.Key));
+    private void OnFlagChanged(object? sender, FlagChangeEvent change)
+    {
+        // Daemon mode never raises change events, so a client that does has no need of the timer.
+        if (_refresh is not null && Interlocked.Exchange(ref _warnedAboutEvents, 1) == 0)
+        {
+            Log.RefreshUnnecessary(_logger);
+        }
+
+        Update(() => RefreshFlag(change.Key));
+    }
+
+    internal void OnTick()
+    {
+        // Skips a tick while the previous refresh is still running, for example against a slow store.
+        if (Interlocked.Exchange(ref _ticking, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            Update(RefreshAll);
+        }
+        finally
+        {
+            Volatile.Write(ref _ticking, 0);
+        }
+    }
 
     private void OnStatusChanged(object? sender, DataSourceStatus status)
     {
@@ -121,7 +168,7 @@ public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, I
 
         foreach (var set in _adopted)
         {
-            set.RefreshAll(_client, _logger);
+            set.RefreshAll(_client, _log);
         }
     }
 
@@ -137,12 +184,12 @@ public sealed class LaunchDarklyConfigurationProvider : ConfigurationProvider, I
 
         foreach (var set in _adopted)
         {
-            set.RefreshFlag(flagKey, _client, _logger);
+            set.RefreshFlag(flagKey, _client, _log);
         }
     }
 
     private void Refresh(int index) =>
-        _slices[index] = _registrations[index].Evaluate(_client, _logger) ?? _slices[index];
+        _slices[index] = _registrations[index].Evaluate(_client, _log) ?? _slices[index];
 
     /// <summary>Combines all values and returns whether anything changed.</summary>
     private bool Publish()

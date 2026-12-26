@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace HXR.Extensions.Configuration.LaunchDarkly.Internal;
 
 /// <summary>Log messages. Flag values are deliberately never included.</summary>
+/// <remarks>Problems with individual flags are logged through <see cref="FlagLog"/>, which suppresses repeats.</remarks>
 internal static partial class Log
 {
     [LoggerMessage(2, LogLevel.Warning, "Flag '{FlagKey}' returned no value ({Reason}); using its fallback behaviour.")]
@@ -41,4 +42,13 @@ internal static partial class Log
 
     [LoggerMessage(13, LogLevel.Warning, "Flag '{FlagKey}' could not be evaluated ({Reason}); keeping the previous configuration.")]
     public static partial void EvaluationFailed(ILogger logger, string flagKey, EvaluationReason reason);
+
+    [LoggerMessage(14, LogLevel.Information, "Flag '{FlagKey}' is being applied again.")]
+    public static partial void FlagRecovered(ILogger logger, string flagKey);
+
+    [LoggerMessage(15, LogLevel.Information, "Refreshing LaunchDarkly configuration every {Interval}.")]
+    public static partial void RefreshStarted(ILogger logger, TimeSpan interval);
+
+    [LoggerMessage(16, LogLevel.Warning, "The LaunchDarkly client raises flag change events, so the refresh interval is not needed. It is only useful in daemon mode (Components.ExternalUpdatesOnly), where the client cannot detect changes.")]
+    public static partial void RefreshUnnecessary(ILogger logger);
 }
